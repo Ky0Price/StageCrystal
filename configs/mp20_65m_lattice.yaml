@@ -1,0 +1,20 @@
+extends: base.yaml
+runtime:
+  precision: fp32
+lattice:
+  num_elements: 118
+  max_atoms: 80
+  d_cond: 80
+  film_hidden: 512
+  d_model: 384
+  num_heads: 12
+  dim_feedforward: 1536
+  dropout: 0.1
+  num_layers: 10
+  init_std: 0.02
+  use_film: true
+training:
+  output_dir: checkpoints/lat_new_opt
+  val_batch_size: 128
+  scale: [10, 10, 10, 180, 180, 180]
+  save_epochs: [100, 150, 200]

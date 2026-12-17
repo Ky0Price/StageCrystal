@@ -1,0 +1,10 @@
+extends: ../mp20_65m_coord.yaml
+coord:
+  d_model: 768
+  n_layer: 16
+  n_head: 12
+  d_head: 64
+  d_ff: 2048
+  dropout: 0.15
+training:
+  output_dir: checkpoints/Coord_L

@@ -1,0 +1,37 @@
+extends:
+  - base.yaml
+  - {path: mp20_65m_lattice.yaml, only: [lattice]}
+  - {path: mp20_65m_coord.yaml, only: [coord]}
+runtime:
+  precision: fp32
+generation:
+  lattice_checkpoint: checkpoints/lat_new_opt/best_val_l1.pt
+  coord_checkpoint: checkpoints/M2_B3_anchor50/ep170.pt
+  output_dir: outputs/mp20
+  split: test
+  batch_size: 128
+  use_cuda_graph: auto
+  graph_warmup: 3
+  seeds: {test: 52000000, val: 92000000}
+  attempt_stride: 1000
+  protocol: multi
+  mode: free
+  protocols:
+    greedy: {K: 1, temperature: 0.1, top_k: 1, sigma: 0.0}
+    fixed: {K: 1, temperature: 0.8, top_k: 5, sigma: 0.05}
+    multi: {K: 20, temperature: 1.5, top_k: 10, sigma: 0.55}
+  use_lock: false
+sweep:
+  modes: [free]
+  # Each row specifies temperature, top_k and lattice noise sigma.
+  grid:
+    - [1.5, 10, 0.35]
+    - [2.0, 10, 0.35]
+    - [1.5, 10, 0.45]
+    - [2.0, 10, 0.45]
+    - [1.5, 10, 0.55]
+    - [2.0, 10, 0.55]
+    - [1.5, 10, 0.70]
+    - [2.0, 10, 0.70]
+    - [2.0, 10, 0.90]
+    - [2.0, 20, 0.55]

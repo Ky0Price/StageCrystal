@@ -1,0 +1,9 @@
+extends: ../mp20_65m_lattice.yaml
+lattice:
+  d_model: 512
+  num_layers: 12
+  num_heads: 16
+  dim_feedforward: 2048
+  dropout: 0.15
+training:
+  output_dir: checkpoints/Lat_L

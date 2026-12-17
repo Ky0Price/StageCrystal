@@ -1,0 +1,124 @@
+import hashlib
+import io
+import os
+from pathlib import Path
+import tarfile
+from unittest import TestCase
+
+import torch
+
+from stagecrystal.config import load_config
+from stagecrystal.inference.decoder import Decoder
+from stagecrystal.models.factory import (
+    build_coord, build_lattice, count_parameters, load_checkpoint_weights,
+)
+
+
+CONFIG = Path(__file__).resolve().parents[1] / "configs"
+
+
+def tiny():
+    cfg = load_config(CONFIG / "mp20_65m_coord.yaml")
+    cfg["coord"].update(d_model=32, n_layer=2, n_head=4, d_head=8, d_ff=64,
+                        max_length=16, num_bins=17, num_elements=20)
+    return build_coord(cfg)
+
+
+class ModelTests(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.threads = torch.get_num_threads()
+        torch.set_num_threads(2)
+
+    @classmethod
+    def tearDownClass(cls):
+        torch.set_num_threads(cls.threads)
+
+    def test_counts(self):
+        presets = [
+            ("mp20_65m_lattice", build_lattice, 26682246),
+            ("ablation/mp20_no_film_lattice", build_lattice, 17973126),
+            ("scaling/mp20_lat_L", build_lattice, 51801606),
+            ("mp20_65m_coord", build_coord, 38741640),
+            ("scaling/mp20_coord_L", build_coord, 127772052),
+            ("scaling/mp20_coord_XL", build_coord, 175039398),
+        ]
+        for name, builder, count in presets:
+            with self.subTest(name=name):
+                cfg = load_config(CONFIG / f"{name}.yaml")
+                model = builder(cfg)
+                self.assertEqual(count_parameters(model), count)
+                if builder == build_coord:
+                    for module in model.modules():
+                        if isinstance(module, torch.nn.Dropout):
+                            self.assertEqual(module.p, cfg["coord"]["dropout"])
+                        if isinstance(module, torch.nn.MultiheadAttention):
+                            self.assertEqual(module.dropout, cfg["coord"]["dropout"])
+                del model
+
+    def test_no_film(self):
+        cfg = load_config(CONFIG / "ablation/mp20_no_film_lattice.yaml")
+        model = build_lattice(cfg).eval()
+        self.assertFalse(any("film" in key for key in model.state_dict()))
+        z = torch.tensor([[1, 8, 0]])
+        torch.testing.assert_close(model(z), model(z, cond=torch.randn(1, 1)))
+
+    def test_sdpa_and_cached_feedback(self):
+        torch.manual_seed(3)
+        model = tiny().eval()
+        z = torch.tensor([[1, 2, 0], [3, 4, 5]])
+        p = torch.randn(2, 6)
+        dec = Decoder(model, z, p, use_cuda_graph=True)
+        for cell in (p, p + 1):
+            info = dec.check_parity(z, cell, z.ne(0).sum(1))
+            self.assertFalse(info["graph"])
+            self.assertEqual(info["drift"], 0)
+            self.assertLess(max(info["cache_max"], info["sdpa_max"]), 1e-5)
+        with self.assertRaises(ValueError):
+            dec.predict(0, torch.zeros(2, 1))
+        x = dec.sample(z, p, 9, 0, 1, 5, pinned=True)
+        self.assertTrue((x[:, 0] == 0).all())
+
+    def test_sdpa_gradient(self):
+        model = tiny()
+        model.forward_sdpa(torch.tensor([[1, 2]]), torch.randn(1, 6),
+                           torch.zeros(1, 6, dtype=torch.long)).sum().backward()
+        for layer in model.layers:
+            self.assertTrue(torch.isfinite(layer.attn.scale.grad))
+
+    def test_import_formats(self):
+        model = tiny()
+        for key in ("weights", "state_dict", "raw", "model_state", "prop_model_state"):
+            stream = io.BytesIO()
+            torch.save({key: {"module." + k: v for k, v in model.state_dict().items()}}, stream)
+            stream.seek(0)
+            load_checkpoint_weights(tiny(), stream)
+        bad = io.BytesIO()
+        torch.save({"weights": {}}, bad)
+        bad.seek(0)
+        with self.assertRaises(RuntimeError):
+            load_checkpoint_weights(model, bad)
+
+    def test_finalized_checkpoints(self):
+        root = Path(os.environ.get("STAGECRYSTAL_CHECKPOINTS", "bundle/checkpoints"))
+        archive = root.parent.parent / "mp20_clean_base_ckpts.tar.gz"
+        cfg = load_config(CONFIG / "mp20_65m_eval.yaml")
+        records = [
+            ("lat_new_opt/best_val_l1.pt", build_lattice,
+             "903a7de3351bbf3057963a61af43cce10312d67b8cb1241cf44a75bfc7207fbf"),
+            ("M2_B3_anchor50/ep170.pt", build_coord,
+             "1d9f803b2627261bbb64ffb518be3dd7277e243be6fdf9bb36ee0bc219ac5d55"),
+        ]
+        if not archive.exists() and not all((root / name).exists() for name, _, _ in records):
+            self.skipTest("Set STAGECRYSTAL_CHECKPOINTS to the original bundle checkpoint directory")
+        for name, builder, expected in records:
+            if (root / name).exists():
+                raw = (root / name).read_bytes()
+            else:
+                with tarfile.open(archive) as tar:
+                    raw = tar.extractfile("checkpoints/" + name).read()
+            self.assertEqual(hashlib.sha256(raw).hexdigest(), expected)
+            model = builder(cfg).eval()
+            result = load_checkpoint_weights(model, io.BytesIO(raw))
+            self.assertFalse(result.missing_keys or result.unexpected_keys)
+            del model, raw

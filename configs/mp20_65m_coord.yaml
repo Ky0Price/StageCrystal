@@ -1,0 +1,19 @@
+extends: base.yaml
+coord:
+  num_elements: 118
+  num_bins: 100
+  max_length: 80
+  d_model: 512
+  n_layer: 12
+  n_head: 8
+  d_head: 64
+  d_ff: 1024
+  dropout: 0.1
+  init_std: 0.02
+training:
+  output_dir: checkpoints/M2_B3_anchor50
+  smoothing_neighbor: 0.02
+  anchor_prob: 0.5
+  anchor_stream: 50
+  shift_scale: 0.3
+  save_epochs: [60, 100, 140, 170, 200]
