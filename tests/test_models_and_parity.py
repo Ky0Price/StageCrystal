@@ -36,9 +36,12 @@ class ModelTests(TestCase):
 
     def test_counts(self):
         presets = [
+            ("scaling/mp20_lat_S", build_lattice, 7451718),
             ("mp20_65m_lattice", build_lattice, 26682246),
             ("ablation/mp20_no_film_lattice", build_lattice, 17973126),
             ("scaling/mp20_lat_L", build_lattice, 51801606),
+            ("scaling/mp20_coord_XS", build_coord, 6639484),
+            ("scaling/mp20_coord_S", build_coord, 18328066),
             ("mp20_65m_coord", build_coord, 38741640),
             ("scaling/mp20_coord_L", build_coord, 127772052),
             ("scaling/mp20_coord_XL", build_coord, 175039398),

@@ -35,9 +35,12 @@ stagecrystal eval --config configs/mp20_65m_eval.yaml --set generation.protocol=
 
 | 阶段 | 预设 | 参数量 | 配置（相对 `configs/`） |
 |---|---|---:|---|
-| 晶格 | Lat_Base | 26,682,246 | `mp20_65m_lattice.yaml` |
+| 晶格 | Lat_S | 7,451,718 | `scaling/mp20_lat_S.yaml` |
 | 晶格 | 无 FiLM | 17,973,126 | `ablation/mp20_no_film_lattice.yaml` |
+| 晶格 | Lat_Base | 26,682,246 | `mp20_65m_lattice.yaml` |
 | 晶格 | Lat_L | 51,801,606 | `scaling/mp20_lat_L.yaml` |
+| 坐标 | Coord_XS | 6,639,484 | `scaling/mp20_coord_XS.yaml` |
+| 坐标 | Coord_S | 18,328,066 | `scaling/mp20_coord_S.yaml` |
 | 坐标 | Coord_Base | 38,741,640 | `mp20_65m_coord.yaml` |
 | 坐标 | Coord_L | 127,772,052 | `scaling/mp20_coord_L.yaml` |
 | 坐标 | Coord_XL | 175,039,398 | `scaling/mp20_coord_XL.yaml` |
@@ -120,5 +123,7 @@ python -m unittest discover -s tests -v
 模型权重加载支持原始参数字典及 `state_dict`、`weights`、`raw`、`model_state`、`prop_model_state`。加载器只移除统一包裹前缀，始终执行严格键名与形状检查。
 
 ## Changelog
+
+**0.1.1** 新增紧凑规模缩放预设 `Lat_S`（7.45 M）、`Coord_S`（18.33 M）与 `Coord_XS`（6.64 M），完整覆盖 14.09 M–179.57 M 模块缩放配置及对应参数量单元测试。
 
 **0.1.0** 整合 MP-20 双阶段训练、FiLM 消融和扩展预设。统一 YAML 和 CLI，加入跨平台多进程评估、整数反馈解码、验证集参数锁及 CPU 端到端测试。
