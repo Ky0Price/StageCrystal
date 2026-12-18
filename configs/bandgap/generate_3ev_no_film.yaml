@@ -1,0 +1,6 @@
+extends:
+  - generate_3ev.yaml
+  - {path: lattice_no_film.yaml, only: [lattice]}
+inverse:
+  output_dir: outputs/bandgap_3ev/no_film
+  lattice_checkpoint: checkpoints/bandgap/lattice_no_film/last.pt

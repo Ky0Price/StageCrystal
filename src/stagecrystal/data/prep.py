@@ -45,6 +45,18 @@ def reduce_cell(raw, opts):
     return reduced, p
 
 
+def _parse_property(row, col):
+    if not col:
+        return None
+    raw = row.get(col)
+    if raw is None or str(raw).strip() == "":
+        return None
+    val = float(raw)
+    if not np.isfinite(val):
+        return None
+    return val
+
+
 def process(row, split, opts):
     try:
         cif = row["cif"]
@@ -56,17 +68,18 @@ def process(row, split, opts):
             raise ValueError("Disordered sites or invalid atom count")
         cell, p = reduce_cell(raw, opts)
         sorted_z = np.sort(raw.atomic_numbers)
+        cond_val = _parse_property(row, opts.get("property_column"))
         if split == "test":
             ref = Atoms(numbers=raw.atomic_numbers, scaled_positions=raw.frac_coords,
                         cell=raw.lattice.parameters, pbc=True)
-            return sorted_z, p, ref
+            return sorted_z, p, ref, cond_val
         z, x = np.array(cell.atomic_numbers), cell.frac_coords % 1
         atoms = Atoms(numbers=z, scaled_positions=x, cell=p, pbc=True)
         perms, _ = build_permutations(atoms, opts["voronoi_tols"], opts["symprec"])
         perm, = perms
         if sorted(perm) != list(range(len(z))) or not np.array_equal(z[perm], sorted_z):
             raise ValueError("Invalid ESG permutation")
-        return z[perm], p, anchored_coordinates(x, perm, opts["wrap_atol"])
+        return z[perm], p, anchored_coordinates(x, perm, opts["wrap_atol"]), cond_val
     except Exception as exc:
         raise ValueError(f"{split} material {row.get('material_id')}: {exc}") from exc
 
@@ -88,11 +101,16 @@ def prep(cfg):
     opts = cfg["data"]
     out = Path(opts["dir"])
     save_config(cfg, out)
-    for split in ("train", "val", "test"):
+    prop_col = opts.get("property_column")
+    require_prop = bool(opts.get("require_property", False))
+    splits = opts.get("splits", ["train", "val", "test"])
+    for split in splits:
         with (Path(opts["raw_dir"]) / f"{split}.csv").open(encoding="utf-8-sig", newline="") as f:
             records = list(csv.DictReader(f))
+        if prop_col and require_prop and split != "test":
+            records = [r for r in records if _parse_property(r, prop_col) is not None]
         fn = partial(process, split=split, opts=opts)
-        z, p, x = zip(*parallel_map(fn, records, cfg["runtime"]))
+        z, p, x, c = zip(*parallel_map(fn, records, cfg["runtime"]))
         n = np.array(list(map(len, z)))
         ptr = np.r_[0, n.cumsum()]
         if split == "test":
@@ -101,8 +119,11 @@ def prep(cfg):
                 for ref in x:
                     tr.write(ref)
         else:
-            np.savez(out / f"{split}.npz", group=np.arange(len(z)+1), Z=np.concatenate(z),
-                     prop=np.asarray(p), ptr=ptr, coords=np.concatenate(x))
+            payload = dict(group=np.arange(len(z)+1), Z=np.concatenate(z),
+                           prop=np.asarray(p), ptr=ptr, coords=np.concatenate(x))
+            if prop_col:
+                payload["cond"] = np.asarray([0.0 if v is None else v for v in c], dtype=np.float32)[:, None]
+            np.savez(out / f"{split}.npz", **payload)
         if split == "val":
             ids = stratified(n, opts["bucket_edges"], opts["diag_size"], cfg["seed"])
             np.save(out / "diag.npy", ids)

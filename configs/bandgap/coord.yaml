@@ -1,0 +1,24 @@
+extends: base.yaml
+coord:
+  num_elements: 118
+  num_bins: 100
+  max_length: 80
+  d_model: 256
+  n_layer: 8
+  n_head: 8
+  d_head: 64
+  d_ff: 512
+  dropout: 0.1
+  init_std: 0.02
+  k_dim: 1
+  condition_mode: cross_attn
+training:
+  output_dir: checkpoints/bandgap/coord
+  epochs: 300
+  weight_decay: 1.0e-3
+  grad_clip: 5.0
+  smoothing_neighbor: 0.0
+  anchor_prob: 0.0
+  anchor_stream: 50
+  shift_scale: 0.3
+  save_epochs: [100, 200, 300]

@@ -53,15 +53,19 @@ class TransformerEncoder(nn.TransformerEncoder):
 
 class Transformer(nn.Module):
     def __init__(self, num_elements, max_atoms, d_model, num_heads, dim_feedforward,
-                 dropout, num_layers, d_cond, film_hidden, init_std, use_film: bool = True):
+                 dropout, num_layers, d_cond, film_hidden, init_std,
+                 use_film: bool = True, num_cond: int = 0):
         super().__init__()
         self.max_atoms = max_atoms
         self.use_film = use_film
+        self.num_cond = num_cond
         self.element_embed = nn.Embedding(num_elements + 1, d_model, padding_idx=0)
+        if num_cond > 0:
+            self.cond_embed = nn.Linear(1, d_model)
         self.global_token = nn.Parameter(torch.randn(1, 1, d_model))
-        # Keep the reserved condition type for compatibility.
+        # Token types: 0 = global, 1 = atom, 2 = property condition.
         self.type_embed = nn.Embedding(3, d_model)
-        self.pos_embed = nn.Parameter(torch.zeros(1, max_atoms + 1, d_model))
+        self.pos_embed = nn.Parameter(torch.zeros(1, 1 + num_cond + max_atoms, d_model))
         nn.init.trunc_normal_(self.pos_embed, std=init_std)
         layer = TransformerEncoderLayer(d_model, num_heads, dim_feedforward, dropout,
                                         d_cond, film_hidden, use_film)
@@ -75,10 +79,25 @@ class Transformer(nn.Module):
         h = self.element_embed(Z)
         if temperature > 0:
             h = h + temperature * torch.randn_like(h)
-        x = torch.cat((self.global_token.expand(len(Z), -1, -1), h), dim=1)
         mask = Z.eq(0) if lengths is None else torch.arange(Z.size(1), device=Z.device) >= lengths[:, None]
-        types = F.pad(torch.ones_like(Z), (1, 0))
+        global_tok = self.global_token.expand(len(Z), -1, -1)
+        if self.num_cond > 0 and cond is not None:
+            if cond.dim() == 1:
+                cond = cond.unsqueeze(-1)
+            cond_tok = self.cond_embed(cond.unsqueeze(-1))
+            x = torch.cat((global_tok, cond_tok, h), dim=1)
+            c_len = cond_tok.size(1)
+            types = torch.cat((
+                torch.zeros((len(Z), 1), device=Z.device, dtype=torch.long),
+                torch.full((len(Z), c_len), 2, device=Z.device, dtype=torch.long),
+                torch.ones_like(Z, dtype=torch.long),
+            ), dim=1)
+            pad_mask = F.pad(mask, (1 + c_len, 0))
+        else:
+            x = torch.cat((global_tok, h), dim=1)
+            types = F.pad(torch.ones_like(Z, dtype=torch.long), (1, 0))
+            pad_mask = F.pad(mask, (1, 0))
         x = x + self.pos_embed[:, :x.size(1)] + self.type_embed(types)
-        # The finalized model conditions on atomic numbers, not external features.
-        x = self.encoder(x, Z if self.use_film else None, F.pad(mask, (1, 0)), temperature)
+        # FiLM modulates on the ordered atomic-number sequence; property enters via cond_tok.
+        x = self.encoder(x, Z if self.use_film else None, pad_mask, temperature)
         return self.head(x[:, 0])

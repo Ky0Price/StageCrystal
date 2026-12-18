@@ -1,0 +1,6 @@
+extends: coord.yaml
+coord:
+  max_length: 160
+  condition_mode: prefix
+training:
+  output_dir: checkpoints/bandgap/coord_prefix

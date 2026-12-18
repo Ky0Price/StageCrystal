@@ -1,0 +1,16 @@
+extends: base.yaml
+composition:
+  num_elements: 118
+  max_atoms: 80
+  num_cond: 1
+  d_model: 256
+  nhead: 8
+  num_layers: 8
+  dim_feedforward: 1024
+  dropout: 0.1
+training:
+  output_dir: checkpoints/bandgap/composition
+  epochs: 500
+  weight_decay: 1.0e-4
+  grad_clip: 1.0
+  save_epochs: [100, 250, 500]

@@ -19,8 +19,15 @@ class Cache:
             p = data["prop"].astype(np.float32)
             if np.any(x[:, 0] != 0) or p.shape != (len(n), 6):
                 raise ValueError("Expected anchored coordinates and six cell parameters")
+            cond = data["cond"].astype(np.float32) if "cond" in data.files else None
+            if cond is not None:
+                if cond.ndim == 1:
+                    cond = cond[:, None]
+                if len(cond) != len(n):
+                    raise ValueError("Condition array length mismatch")
         self.lengths = n
         self.z, self.x, self.p, self.n = (torch.as_tensor(a, device=device) for a in (z, x, p, n))
+        self.cond = None if cond is None else torch.as_tensor(cond, device=device)
 
     def __len__(self):
         return len(self.lengths)

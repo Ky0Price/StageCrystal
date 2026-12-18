@@ -16,10 +16,10 @@ def circular_ce(logits, target, smoothing_neighbor):
     return (1 - 2*s) * nll(target) + s * (nll((target - 1) % bins) + nll((target + 1) % bins))
 
 
-def coordinate_loss(model, z, x, lattice, lengths, smoothing_neighbor):
+def coordinate_loss(model, z, x, lattice, lengths, smoothing_neighbor, cond=None):
     target = (x.flatten(1) * model.num_bins).long().clamp(0, model.num_bins - 1)
     prev = F.pad(target[:, :-1], (1, 0))
-    logits = model.forward_sdpa(z, lattice, prev)
+    logits = model.forward_sdpa(z, lattice, prev, cond=cond, lengths=lengths)
     if model.training and smoothing_neighbor:
         ce = circular_ce(logits, target, smoothing_neighbor)
     else:

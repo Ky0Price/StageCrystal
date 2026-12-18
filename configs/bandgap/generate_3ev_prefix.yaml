@@ -1,0 +1,6 @@
+extends:
+  - generate_3ev.yaml
+  - {path: coord_prefix.yaml, only: [coord]}
+inverse:
+  output_dir: outputs/bandgap_3ev/prefix
+  coord_checkpoint: checkpoints/bandgap/coord_prefix/last.pt

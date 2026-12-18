@@ -13,6 +13,14 @@ from ..runtime import setup
 
 
 def optimizer(model, options):
+    mode = options.get("weight_decay_mode", "grouped")
+    if mode == "all":
+        return torch.optim.AdamW(
+            model.parameters(), lr=options["lr"], weight_decay=options["weight_decay"],
+            fused=next(model.parameters()).is_cuda,
+        )
+    if mode != "grouped":
+        raise ValueError(f"Unknown weight_decay_mode: {mode!r}")
     embeddings = {id(m.weight) for m in model.modules() if isinstance(m, nn.Embedding)}
     decay, other = [], []
     for name, p in model.named_parameters():

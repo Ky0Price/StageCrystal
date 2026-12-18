@@ -2,7 +2,9 @@
 
 `Python ≥ 3.10` · `PyTorch ≥ 2.4` · `CPU / CUDA` · `YAML presets`
 
-**Two-stage crystal structure prediction from composition.** StageCrystal 只需按原子序数排列的元素序列，即可先预测晶格参数（lattice parameters），再自回归生成分数坐标（fractional coordinates）。MP-20 基准模型共 **65,423,886** 个参数。
+**Staged crystal generation for crystal structure prediction (CSP) and property-conditioned inverse design.** StageCrystal 将晶体生成解耦为化学组成（composition）、晶格参数（lattice）和分数坐标（fractional coordinates）三个条件衔接的独立模块：
+- **MP-20 CSP**：给定化学组成，双模块合计 **65,423,886（65.42 M）** 参数。
+- **3.0 eV 带隙逆向设计**：按目标性质依次生成组成、晶格与坐标，三模块合计 **41,896,443（41.89 M）** 参数（含去 FiLM 与条件前缀消融预设）。
 
 ## Quick start
 
@@ -17,11 +19,19 @@ python -m pytest -v tests
 准备 DiffCSP 格式的 `data/raw_diffcsp/{train,val,test}.csv`，每条记录含 `material_id` 和 `cif`。如已有兼容的缓存和权重，可直接从生成步骤开始。
 
 ```bash
+# MP-20 CSP（给定组成预测结构）
 stagecrystal prep --config configs/base.yaml --set runtime.num_workers=4
 stagecrystal train-lattice --config configs/mp20_65m_lattice.yaml
 stagecrystal train-coord --config configs/mp20_65m_coord.yaml
 stagecrystal generate --config configs/mp20_65m_eval.yaml
 stagecrystal eval --config configs/mp20_65m_eval.yaml --set runtime.num_workers=4
+
+# Alex-MP-20 3.0 eV 目标带隙逆向设计（组成 -> 晶格 -> 坐标）
+stagecrystal prep --config configs/bandgap/base.yaml --set runtime.num_workers=4
+stagecrystal train-composition --config configs/bandgap/composition.yaml
+stagecrystal train-lattice --config configs/bandgap/lattice.yaml
+stagecrystal train-coord --config configs/bandgap/coord.yaml
+stagecrystal generate-inverse --config configs/bandgap/generate_3ev.yaml
 ```
 
 默认读取 `checkpoints/lat_new_opt/best_val_l1.pt` 和 `checkpoints/M2_B3_anchor50/ep170.pt`。坐标模型沿用原实验在验证集上选出的第 170 轮，重新训练时可通过 `generation.coord_checkpoint` 指向自己的权重。自定义权重的示例如下。
@@ -35,19 +45,25 @@ stagecrystal eval --config configs/mp20_65m_eval.yaml --set generation.protocol=
 
 | 阶段 | 预设 | 参数量 | 配置（相对 `configs/`） |
 |---|---|---:|---|
-| 晶格 | Lat_S | 7,451,718 | `scaling/mp20_lat_S.yaml` |
-| 晶格 | 无 FiLM | 17,973,126 | `ablation/mp20_no_film_lattice.yaml` |
-| 晶格 | Lat_Base | 26,682,246 | `mp20_65m_lattice.yaml` |
-| 晶格 | Lat_L | 51,801,606 | `scaling/mp20_lat_L.yaml` |
-| 坐标 | Coord_XS | 6,639,484 | `scaling/mp20_coord_XS.yaml` |
-| 坐标 | Coord_S | 18,328,066 | `scaling/mp20_coord_S.yaml` |
-| 坐标 | Coord_Base | 38,741,640 | `mp20_65m_coord.yaml` |
-| 坐标 | Coord_L | 127,772,052 | `scaling/mp20_coord_L.yaml` |
-| 坐标 | Coord_XL | 175,039,398 | `scaling/mp20_coord_XL.yaml` |
+| CSP 晶格 | Lat_S | 7,451,718 | `scaling/mp20_lat_S.yaml` |
+| CSP 晶格 | 无 FiLM | 17,973,126 | `ablation/mp20_no_film_lattice.yaml` |
+| CSP 晶格 | Lat_Base | 26,682,246 | `mp20_65m_lattice.yaml` |
+| CSP 晶格 | Lat_L | 51,801,606 | `scaling/mp20_lat_L.yaml` |
+| CSP 坐标 | Coord_XS | 6,639,484 | `scaling/mp20_coord_XS.yaml` |
+| CSP 坐标 | Coord_S | 18,328,066 | `scaling/mp20_coord_S.yaml` |
+| CSP 坐标 | Coord_Base | 38,741,640 | `mp20_65m_coord.yaml` |
+| CSP 坐标 | Coord_L | 127,772,052 | `scaling/mp20_coord_L.yaml` |
+| CSP 坐标 | Coord_XL | 175,039,398 | `scaling/mp20_coord_XL.yaml` |
+| 带隙组成 | Composition (1D cond) | 6,469,753 | `bandgap/composition.yaml` |
+| 带隙晶格 | Lattice (1D cond, FiLM) | 26,683,398 | `bandgap/lattice.yaml` |
+| 带隙晶格 | Lattice (w/o FiLM) | 17,974,278 | `bandgap/lattice_no_film.yaml` |
+| 带隙坐标 | Coord (cross-attention) | 8,743,292 | `bandgap/coord.yaml` |
+| 带隙坐标 | Coord (prefix ablation) | 6,695,548 | `bandgap/coord_prefix.yaml` |
 
-1. **Transformer** 将原子序数序列作为 FiLM 条件，用全局标记回归晶胞（unit cell）的三个边长和三个夹角。训练目标为按配置向量归一化的 L1 损失。验证记录边长和角度的 MAE、MAPE 比值及预测体积与参考体积之比的分位数。
-2. **SATGPT** 依次预测每个原子的 x、y、z 坐标。训练使用参考晶格，生成使用预测晶格。每轴默认 100 个周期分箱。B3 把 0.96 的概率分给目标箱，两侧相邻箱各分 0.02，首尾相连。anchor50 以 0.5 的概率保留第一原子在原点，其余样本按晶体整体平移。验证在完整验证集上按有效坐标标记计算硬标签交叉熵。
-3. **优化与推理** 两阶段默认使用分组 AdamW、5% 线性预热、余弦衰减及梯度裁剪。训练采用缩放点积注意力（SDPA）。推理缓存键和值（KV cache），反馈始终为整数分箱编号。CUDA Graph 捕获或重放失败时自动使用普通执行模式。
+1. **CompositionDecoder** 在给定目标带隙条件前缀下，以因果 Transformer 自回归采样元素序列，直至终止符 `EOS` 或达到长度上限（CSP 任务跳过该阶段）。
+2. **Transformer（晶格）** 将原子序数序列作为 FiLM 条件，用全局标记回归晶胞（unit cell）的三个边长和三个夹角；带隙任务同时引入性质条件 token。训练目标为按配置向量归一化的 L1 损失。
+3. **SATGPT（坐标）** 依次预测每个原子的 x、y、z 分数坐标（默认 100 周期分箱），默认经交叉注意力读取组成、晶格与可选性质条件；同时支持条件前缀消融（`condition_mode: prefix`）。MP-20 训练采用周期邻 bin 平滑（0.96 / 0.02 / 0.02）与 50% 概率周期平移；带隙任务采用标准交叉熵与 100% 随机周期平移。
+4. **优化与推理** 支持分组或全参数 AdamW、线性预热与余弦退火、SDPA 训练与整数反馈 KV-cache 推理。`generate-inverse` 端到端串联三阶段并同时导出 `candidates.npz` 与供 MatterSim / DFT 下游筛选使用的 ASE `generated.traj`（附 `generate_3ev_no_film.yaml` 与 `generate_3ev_prefix.yaml` 消融预设）。
 
 ## Configuration
 
@@ -123,6 +139,8 @@ python -m unittest discover -s tests -v
 模型权重加载支持原始参数字典及 `state_dict`、`weights`、`raw`、`model_state`、`prop_model_state`。加载器只移除统一包裹前缀，始终执行严格键名与形状检查。
 
 ## Changelog
+
+**0.2.0** 完整整合 3.0 eV 目标带隙逆向设计三阶段框架：`CompositionDecoder` 组成生成器、性质条件晶格与坐标模块、条件前缀坐标消融、`train-composition` 与 `generate-inverse` CLI 命令、全套 `configs/bandgap/` YAML 预设及 CPU 端到端单元测试。
 
 **0.1.1** 新增紧凑规模缩放预设 `Lat_S`（7.45 M）、`Coord_S`（18.33 M）与 `Coord_XS`（6.64 M），完整覆盖 14.09 M–179.57 M 模块缩放配置及对应参数量单元测试。
 

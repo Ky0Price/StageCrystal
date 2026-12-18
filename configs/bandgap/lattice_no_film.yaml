@@ -1,0 +1,5 @@
+extends: lattice.yaml
+lattice:
+  use_film: false
+training:
+  output_dir: checkpoints/bandgap/lattice_no_film

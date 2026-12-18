@@ -1,0 +1,14 @@
+extends: ../base.yaml
+data:
+  raw_dir: data/raw_alex_mp20
+  dir: data/alex_mp20
+  max_atoms: 20
+  bucket_edges: [5, 10, 15, 20]
+  property_column: dft_band_gap
+  require_property: true
+  splits: [train, val]
+training:
+  lr: 0.001
+  min_lr: 1.0e-7
+  warmup_fraction: 0.0
+  weight_decay_mode: all

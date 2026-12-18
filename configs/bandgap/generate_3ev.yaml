@@ -1,0 +1,22 @@
+extends:
+  - base.yaml
+  - {path: composition.yaml, only: [composition]}
+  - {path: lattice.yaml, only: [lattice]}
+  - {path: coord.yaml, only: [coord]}
+runtime:
+  precision: fp32
+inverse:
+  output_dir: outputs/bandgap_3ev/full
+  composition_checkpoint: checkpoints/bandgap/composition/last.pt
+  lattice_checkpoint: checkpoints/bandgap/lattice/last.pt
+  coord_checkpoint: checkpoints/bandgap/coord/last.pt
+  target_property: [3.0]
+  num_samples: 1000
+  batch_size: 64
+  max_atoms: 20
+  composition_temperature: 1.2
+  composition_top_k: 5
+  lattice_sigma: 0.05
+  coord_temperature: 0.8
+  coord_top_k: 5
+  seed: null

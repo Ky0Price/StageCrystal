@@ -14,8 +14,11 @@ def volume(p):
 
 def validate(model, data, opts):
     size = opts["val_batch_size"]
-    pred = torch.cat([model(data.z[i:i+size], lengths=data.n[i:i+size])
-                      for i in range(0, len(data), size)]).double().cpu().numpy()
+    preds = []
+    for i in range(0, len(data), size):
+        cond = None if data.cond is None else data.cond[i:i+size]
+        preds.append(model(data.z[i:i+size], cond=cond, lengths=data.n[i:i+size]))
+    pred = torch.cat(preds).double().cpu().numpy()
     target = data.p.double().cpu().numpy()
     delta = abs(pred - target)
     ratio = volume(pred) / volume(target)
@@ -32,12 +35,14 @@ def epoch_batches(data, cfg, epoch):
     size = cfg["training"]["batch_size"]
     for i in range(0, len(ids), size):
         idx = ids[i:i+size]
-        yield data.z[idx], data.p[idx], data.n[idx]
+        cond = None if data.cond is None else data.cond[idx]
+        yield data.z[idx], data.p[idx], data.n[idx], cond
 
 
 def batch_loss(model, batch, opts):
-    z, p, n = batch
-    return lattice_l1(model(z, lengths=n), p, opts["scale"]), len(z)
+    z, p, n, cond = batch
+    temp = float(opts.get("train_temperature", 0.0))
+    return lattice_l1(model(z, cond=cond, lengths=n, temperature=temp), p, opts["scale"]), len(z)
 
 
 def train_lattice(cfg):

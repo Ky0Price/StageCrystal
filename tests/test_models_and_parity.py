@@ -9,8 +9,9 @@ import torch
 
 from stagecrystal.config import load_config
 from stagecrystal.inference.decoder import Decoder
+from stagecrystal.models.composition import build_composition_sequence, parse_composition_tokens
 from stagecrystal.models.factory import (
-    build_coord, build_lattice, count_parameters, load_checkpoint_weights,
+    build_composition, build_coord, build_lattice, count_parameters, load_checkpoint_weights,
 )
 
 
@@ -45,6 +46,11 @@ class ModelTests(TestCase):
             ("mp20_65m_coord", build_coord, 38741640),
             ("scaling/mp20_coord_L", build_coord, 127772052),
             ("scaling/mp20_coord_XL", build_coord, 175039398),
+            ("bandgap/composition", build_composition, 6469753),
+            ("bandgap/lattice", build_lattice, 26683398),
+            ("bandgap/lattice_no_film", build_lattice, 17974278),
+            ("bandgap/coord", build_coord, 8743292),
+            ("bandgap/coord_prefix", build_coord, 6695548),
         ]
         for name, builder, count in presets:
             with self.subTest(name=name):
@@ -58,6 +64,47 @@ class ModelTests(TestCase):
                         if isinstance(module, torch.nn.MultiheadAttention):
                             self.assertEqual(module.dropout, cfg["coord"]["dropout"])
                 del model
+
+    def test_bandgap_modules_and_parity(self):
+        torch.manual_seed(7)
+        # Composition decoder forward/loss/generate/parse
+        comp_cfg = load_config(CONFIG / "bandgap/composition.yaml")
+        comp_cfg["composition"].update(d_model=16, nhead=2, num_layers=1, dim_feedforward=32, max_atoms=6)
+        comp = build_composition(comp_cfg).eval()
+        z = torch.tensor([[3, 8, 0], [11, 17, 8]])
+        lengths = torch.tensor([2, 3])
+        cond = torch.tensor([[3.0], [2.5]])
+        seq = build_composition_sequence(z, lengths, comp.BOS, comp.EOS, comp.PAD)
+        logits, loss = comp(seq, cond=cond, return_loss=True)
+        self.assertEqual(logits.shape[:2], seq.shape)
+        self.assertTrue(torch.isfinite(loss))
+        gen = comp.generate(cond=cond, temperature=1.0, top_k=5, max_len=4)
+        z_gen, gen_len = parse_composition_tokens(gen, comp.BOS, comp.EOS, comp.PAD, max_atoms=4)
+        self.assertEqual(z_gen.size(0), 2)
+        self.assertTrue((gen_len >= 1).all())
+
+        # Cross-attention SATGPT with k_dim=1 and n_head * d_head != d_model (matches bandgap 256/8/64)
+        coord_cfg = load_config(CONFIG / "bandgap/coord.yaml")
+        coord_cfg["coord"].update(d_model=16, n_layer=2, n_head=4, d_head=8, d_ff=32, max_length=16, num_bins=17)
+        model = build_coord(coord_cfg).eval()
+        p = torch.randn(2, 6)
+        dec = Decoder(model, z, p, use_cuda_graph=False, cond=cond)
+        info = dec.check_parity(z, p, lengths, cond=cond)
+        self.assertEqual(info["drift"], 0)
+        self.assertLess(max(info["cache_max"], info["sdpa_max"]), 1e-5)
+
+        # Prefix-conditioned SATGPT ablation (w/o cross-attention)
+        pref_cfg = load_config(CONFIG / "bandgap/coord_prefix.yaml")
+        pref_cfg["coord"].update(d_model=16, n_layer=2, n_head=4, d_head=8, d_ff=32, max_length=32, num_bins=17)
+        pref = build_coord(pref_cfg)
+        self.assertFalse(any("cross_attn" in k for k in pref.state_dict()))
+        prev = torch.zeros(2, 9, dtype=torch.long)
+        out = pref(z, p, prev, cond=cond, lengths=lengths)
+        self.assertEqual(out.shape, (2, 9, 17))
+        out.sum().backward()
+        pref.eval()
+        sampled = pref.sample_prefix(z, p, steps=9, temperature=0.8, top_k=5, cond=cond, lengths=lengths)
+        self.assertEqual(sampled.shape, (2, 3, 3))
 
     def test_no_film(self):
         cfg = load_config(CONFIG / "ablation/mp20_no_film_lattice.yaml")

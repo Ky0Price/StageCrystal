@@ -3,8 +3,13 @@ from pathlib import Path
 
 import torch
 
+from .composition import CompositionDecoder
 from .coord_lm import SATGPT
 from .lattice import Transformer
+
+
+def build_composition(cfg):
+    return CompositionDecoder(**cfg["composition"])
 
 
 def build_lattice(cfg):

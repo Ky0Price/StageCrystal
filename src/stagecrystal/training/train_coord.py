@@ -10,7 +10,8 @@ from .optim import train
 
 def _batch(data, x, ids):
     width = int(data.lengths[ids].max())
-    return data.z[ids, :width], x[ids, :width], data.p[ids], data.n[ids]
+    cond = None if data.cond is None else data.cond[ids]
+    return data.z[ids, :width], x[ids, :width], data.p[ids], data.n[ids], cond
 
 
 def epoch_batches(data, cfg, epoch):
@@ -23,7 +24,8 @@ def epoch_batches(data, cfg, epoch):
 
 
 def batch_loss(model, batch, opts):
-    ce, valid = coordinate_loss(model, *batch, opts["smoothing_neighbor"])
+    z, x, p, n, cond = batch
+    ce, valid = coordinate_loss(model, z, x, p, n, opts["smoothing_neighbor"], cond=cond)
     count = valid.sum()
     return ce.sum() / count, count
 
@@ -33,8 +35,8 @@ def validate(model, data, opts):
     size = opts["val_batch_size"]
     total = torch.zeros(2, device=data.z.device, dtype=torch.float64)
     for i in range(0, len(data), size):
-        batch = _batch(data, data.x, ids[i:i+size])
-        ce, mask = coordinate_loss(model, *batch, smoothing_neighbor=0.0)
+        z, x, p, n, cond = _batch(data, data.x, ids[i:i+size])
+        ce, mask = coordinate_loss(model, z, x, p, n, smoothing_neighbor=0.0, cond=cond)
         total[0] += ce.double().sum()
         total[1] += mask.sum()
     if int(total[1]) != 3 * data.lengths.sum():
