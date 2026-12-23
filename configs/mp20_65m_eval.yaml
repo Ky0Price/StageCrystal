@@ -20,6 +20,30 @@ generation:
     greedy: {K: 1, temperature: 0.1, top_k: 1, sigma: 0.0}
     fixed: {K: 1, temperature: 0.8, top_k: 5, sigma: 0.05}
     multi: {K: 20, temperature: 1.5, top_k: 10, sigma: 0.55}
+    multiscale:
+      K: 20
+      schedule:
+        - {count: 1, temperature: 0.8, top_k: 5, sigma: 0.05}
+        - {count: 4, temperature: 1.5, top_k: 10, sigma: 0.35}
+        - {count: 8, temperature: 1.5, top_k: 10, sigma: 0.55}
+        - {count: 5, temperature: 1.5, top_k: 10, sigma: 0.80}
+        - {count: 2, temperature: 1.5, top_k: 10, sigma: 1.00}
+    size_multiscale:
+      K: 20
+      size_schedules:
+        - max_atoms: 10
+          schedule:
+            - {count: 1, temperature: 0.8, top_k: 5, sigma: 0.05}
+            - {count: 3, temperature: 1.5, top_k: 10, sigma: 0.35}
+            - {count: 6, temperature: 1.5, top_k: 10, sigma: 0.55}
+            - {count: 6, temperature: 1.5, top_k: 10, sigma: 0.80}
+            - {count: 4, temperature: 1.5, top_k: 10, sigma: 1.00}
+        - max_atoms: 20
+          schedule:
+            - {count: 2, temperature: 0.8, top_k: 5, sigma: 0.05}
+            - {count: 6, temperature: 1.5, top_k: 10, sigma: 0.35}
+            - {count: 8, temperature: 1.5, top_k: 10, sigma: 0.55}
+            - {count: 4, temperature: 1.5, top_k: 10, sigma: 0.80}
   use_lock: false
 sweep:
   modes: [free]

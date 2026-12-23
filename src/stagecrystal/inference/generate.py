@@ -68,6 +68,65 @@ def compositions(cfg, device):
     return ids, torch.as_tensor(z, device=device), n
 
 
+def _expand_schedule(entries, expected_k):
+    steps = []
+    for entry in entries:
+        count = int(entry["count"])
+        temperature = float(entry["temperature"])
+        top_k = int(entry["top_k"])
+        sigma = float(entry["sigma"])
+        if count < 1 or top_k < 1 or sigma < 0 or temperature < 0:
+            raise ValueError(f"Invalid schedule entry: {entry}")
+        steps.extend([(temperature, top_k, sigma)] * count)
+    if len(steps) != expected_k:
+        raise ValueError(f"Schedule expands to {len(steps)} attempts, expected K={expected_k}")
+    return steps
+
+
+def _resolve_groups(params, lengths, order):
+    attempts = int(params["K"])
+    if attempts < 1:
+        raise ValueError("Invalid candidate count")
+    if "size_schedules" in params:
+        buckets = params["size_schedules"]
+        if not buckets:
+            raise ValueError("Empty size_schedules")
+        expanded = []
+        prev_cap = 0
+        for bucket in buckets:
+            cap = bucket.get("max_atoms")
+            if cap is not None:
+                cap = int(cap)
+                if cap <= prev_cap:
+                    raise ValueError("size_schedules max_atoms must be strictly increasing")
+                prev_cap = cap
+            expanded.append((cap, _expand_schedule(bucket["schedule"], attempts)))
+        assigned = [[] for _ in expanded]
+        for idx in order:
+            n_atoms = int(lengths[idx])
+            placed = False
+            for b_idx, (cap, _) in enumerate(expanded):
+                if cap is None or n_atoms <= cap:
+                    assigned[b_idx].append(int(idx))
+                    placed = True
+                    break
+            if not placed:
+                raise ValueError(f"Composition length {n_atoms} exceeds all size_schedules max_atoms")
+        return [
+            (np.array(indices, dtype=np.int64), steps)
+            for indices, (_, steps) in zip(assigned, expanded)
+            if indices
+        ]
+    if "schedule" in params:
+        return [(order, _expand_schedule(params["schedule"], attempts))]
+    sigma = float(params["sigma"])
+    temperature = float(params["temperature"])
+    top_k = int(params["top_k"])
+    if sigma < 0 or temperature < 0 or top_k < 1:
+        raise ValueError("Negative noise or temperature")
+    return [(order, [(temperature, top_k, sigma)] * attempts)]
+
+
 class Generator:
     def __init__(self, cfg, device, dtype):
         g = cfg["generation"]
@@ -85,30 +144,31 @@ class Generator:
     def run(self, cfg, directory):
         g = cfg["generation"]
         params = g["protocols"][g["protocol"]]
-        size, attempts = g["batch_size"], params["K"]
+        size, attempts = g["batch_size"], int(params["K"])
         if attempts < 1 or g["mode"] not in ("free", "pinned"):
             raise ValueError("Invalid candidate count or origin mode")
-        if params["sigma"] < 0 or params["temperature"] < 0:
-            raise ValueError("Negative noise or temperature")
+        groups = _resolve_groups(params, self.n, self.order)
         save_config(cfg, directory)
         cells = np.empty((attempts, len(self.z), 6), dtype=np.float32)
         coords = np.empty((attempts, *self.z.shape, 3), dtype=np.float32)
-        for a in range(attempts):
-            for b, i in enumerate(range(0, len(self.z), size)):
-                ids = self.order[i:i+size]
-                idx = np.resize(ids, size)
-                seed = g["seeds"][g["split"]] + g["attempt_stride"] * (a+1) + 2*b
-                torch.manual_seed(seed)
-                z = self.z[idx]
-                p = self.lat(z, lengths=self.lengths[idx], temperature=params["sigma"])
-                with torch.autocast(self.device.type, dtype=self.dtype, enabled=self.dtype != torch.float32,
-                                    cache_enabled=False):
-                    if self.decoder is None:
-                        self.decoder = Decoder(self.coord, z, p, g["use_cuda_graph"], g["graph_warmup"])
-                    x = self.decoder.sample(z, p, 3*int(self.n[idx].max()), params["temperature"],
-                                            params["top_k"], seed+1, pinned=g["mode"] == "pinned")
-                coords[a, ids] = x[:len(ids)].cpu().numpy()
-                cells[a, ids] = p[:len(ids)].cpu().numpy()
+        for g_idx, (group_order, schedule) in enumerate(groups):
+            group_offset = 100000 * g_idx if len(groups) > 1 else 0
+            for a, (temperature, top_k, sigma) in enumerate(schedule):
+                for b, i in enumerate(range(0, len(group_order), size)):
+                    ids = group_order[i:i+size]
+                    idx = np.resize(ids, size)
+                    seed = g["seeds"][g["split"]] + group_offset + g["attempt_stride"] * (a+1) + 2*b
+                    torch.manual_seed(seed)
+                    z = self.z[idx]
+                    p = self.lat(z, lengths=self.lengths[idx], temperature=sigma)
+                    with torch.autocast(self.device.type, dtype=self.dtype, enabled=self.dtype != torch.float32,
+                                        cache_enabled=False):
+                        if self.decoder is None:
+                            self.decoder = Decoder(self.coord, z, p, g["use_cuda_graph"], g["graph_warmup"])
+                        x = self.decoder.sample(z, p, 3*int(self.n[idx].max()), temperature,
+                                                top_k, seed+1, pinned=g["mode"] == "pinned")
+                    coords[a, ids] = x[:len(ids)].cpu().numpy()
+                    cells[a, ids] = p[:len(ids)].cpu().numpy()
         np.savez(directory / "candidates.npz", ids=self.ids, Z=self.z.cpu().numpy(),
                  prop=cells, coords=coords)
         return directory

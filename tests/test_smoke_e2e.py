@@ -67,6 +67,22 @@ class SmokeTest(TestCase):
                 self.assertEqual(data["coords"].shape, (2, 2, 2, 3))
                 self.assertTrue(np.isfinite(data["prop"]).all())
             self.assertEqual(evaluate(cfg)["candidate_count"], 4)
+            # Size-adaptive multi-scale sigma schedule check
+            g["protocols"]["size_multiscale"] = {
+                "K": 2,
+                "size_schedules": [
+                    {"max_atoms": 1, "schedule": [{"count": 1, "temperature": 0.8, "top_k": 5, "sigma": 0.05},
+                                                  {"count": 1, "temperature": 1.5, "top_k": 10, "sigma": 0.80}]},
+                    {"max_atoms": 2, "schedule": [{"count": 1, "temperature": 0.8, "top_k": 5, "sigma": 0.05},
+                                                  {"count": 1, "temperature": 1.5, "top_k": 10, "sigma": 0.35}]},
+                ],
+            }
+            g["protocol"] = "size_multiscale"
+            ms_out = generate(cfg)
+            with np.load(ms_out / "candidates.npz") as data:
+                self.assertEqual(data["coords"].shape, (2, 2, 2, 3))
+                self.assertTrue(np.isfinite(data["prop"]).all())
+            g["protocol"] = "multi"
             cfg["sweep"] = dict(grid=[[1.5, 10, 0.55]], modes=["pinned"])
             sweep(cfg)
             g["use_lock"] = True

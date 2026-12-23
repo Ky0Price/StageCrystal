@@ -112,6 +112,15 @@ stagecrystal train-coord --config configs/scaling/mp20_coord_L.yaml
 | greedy | 1 | 0.1 | 1 | 0 |
 | fixed | 1 | 0.8 | 5 | 0.05 |
 | multi | 20 | 1.5 | 10 | 0.55 |
+| multiscale | 20 | 0.8 / 1.5 | 5 / 10 | 1×0.05, 4×0.35, 8×0.55, 5×0.80, 2×1.00 |
+| size_multiscale | 20 | 0.8 / 1.5 | 5 / 10 | `n≤10`: 1×0.05, 3×0.35, 6×0.55, 6×0.80, 4×1.00; `n>10`: 2×0.05, 6×0.35, 8×0.55, 4×0.80 |
+
+启用尺寸自适应多尺度晶格扰动采样（同 65.42 M 权重、同 20 候选预算、零重训，在 MP-20 全部 9,046 测试晶体上实现 81.33% MR@20 / 0.0804 RMSE）：
+
+```bash
+stagecrystal generate --config configs/mp20_65m_eval.yaml --set generation.protocol=size_multiscale
+stagecrystal eval --config configs/mp20_65m_eval.yaml --set generation.protocol=size_multiscale
+```
 
 `free` 允许第一原子自由采样，`pinned` 固定其三个坐标为零。无 FiLM 预设独立采用 σ = 1.30。需要重新选择参数时，先执行验证集搜索，再使用锁定设置生成与评估。
 
