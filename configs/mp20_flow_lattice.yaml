@@ -1,0 +1,39 @@
+extends: base.yaml
+runtime:
+  precision: auto
+lattice:
+  type: flow
+  num_elements: 118
+  max_atoms: 80
+  d_cond: 80
+  film_hidden: 512
+  d_model: 384
+  num_heads: 12
+  dim_feedforward: 1536
+  dropout: 0.15
+  num_layers: 9
+  init_std: 0.02
+  use_film: true
+  n_flow_blocks: 4
+  d_flow: 384
+  flow_dropout: 0.0
+  emb_dropout: 0.0
+training:
+  output_dir: checkpoints/lat_flow
+  epochs: 70
+  batch_size: 64
+  val_batch_size: 256
+  lr: 0.0003
+  min_lr: 1.0e-6
+  weight_decay: 0.05
+  warmup_fraction: 0.05
+  grad_clip: 1.0
+  n_draws: 8
+  p_uncond: 0.10
+  target_noise: 0.0
+  ema_decay: 0.997
+  min_select_epoch: 20
+  eval_epochs: [1, 10, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70]
+  save_epochs: [30, 50, 70]
+  val_k: 20
+  val_ode_steps: 24

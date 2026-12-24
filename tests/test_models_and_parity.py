@@ -13,6 +13,8 @@ from stagecrystal.models.composition import build_composition_sequence, parse_co
 from stagecrystal.models.factory import (
     build_composition, build_coord, build_lattice, count_parameters, load_checkpoint_weights,
 )
+from stagecrystal.models.lattice_flow import params_to_voigt_logg, verify_spd_roundtrip, voigt_logg_to_params
+from stagecrystal.training.swa import average_checkpoints
 
 
 CONFIG = Path(__file__).resolve().parents[1] / "configs"
@@ -39,6 +41,8 @@ class ModelTests(TestCase):
         presets = [
             ("scaling/mp20_lat_S", build_lattice, 7451718),
             ("mp20_65m_lattice", build_lattice, 26682246),
+            ("mp20_flow_lattice", build_lattice, 29360262),
+            ("mp20_flow_lattice_compact", build_lattice, 26323334),
             ("ablation/mp20_no_film_lattice", build_lattice, 17973126),
             ("scaling/mp20_lat_L", build_lattice, 51801606),
             ("scaling/mp20_coord_XS", build_coord, 6639484),
@@ -105,6 +109,60 @@ class ModelTests(TestCase):
         pref.eval()
         sampled = pref.sample_prefix(z, p, steps=9, temperature=0.8, top_k=5, cond=cond, lengths=lengths)
         self.assertEqual(sampled.shape, (2, 3, 3))
+
+    def test_spd_flow_and_swa(self):
+        torch.manual_seed(11)
+        # Round-trip bijection accuracy on diverse valid unit cells
+        cells = torch.tensor([
+            [4.2, 4.2, 4.2, 90.0, 90.0, 90.0],
+            [5.1, 6.3, 8.7, 74.5, 82.0, 108.3],
+            [3.8, 3.8, 12.4, 90.0, 90.0, 120.0],
+        ], dtype=torch.float32)
+        voigt, err = verify_spd_roundtrip(cells, max_tol=1e-4)
+        self.assertEqual(voigt.shape, (3, 6))
+        self.assertLess(err, 1e-4)
+
+        # Arbitrary Voigt vectors always map to strictly positive-definite cells
+        rand_v = torch.randn(16, 6) * 2.0
+        p_out = voigt_logg_to_params(rand_v)
+        self.assertTrue(torch.isfinite(p_out).all())
+        self.assertTrue((p_out[:, :3] > 0).all())
+        self.assertTrue(((p_out[:, 3:] > 0) & (p_out[:, 3:] < 180)).all())
+        rad = p_out[:, 3:] * (3.141592653589793 / 180.0)
+        ca = torch.cos(rad)
+        det_factor = 1.0 + 2.0 * ca[:, 0] * ca[:, 1] * ca[:, 2] - (ca ** 2).sum(dim=-1)
+        self.assertTrue((det_factor > 0).all())
+
+        # Tiny flow lattice forward, loss, and deterministic/stochastic sampling
+        cfg = load_config(CONFIG / "mp20_flow_lattice.yaml")
+        cfg["lattice"].update(max_atoms=4, d_cond=4, d_model=16, num_heads=2, num_layers=1,
+                              dim_feedforward=32, film_hidden=8, n_flow_blocks=2, d_flow=16)
+        flow = build_lattice(cfg)
+        z = torch.tensor([[3, 8, 0, 0], [11, 17, 8, 0]])
+        lengths = torch.tensor([2, 3])
+        y1 = params_to_voigt_logg(cells[:2])
+        loss = flow.flow_loss(z, lengths, y1, n_draws=2, p_uncond=0.5)
+        self.assertTrue(torch.isfinite(loss))
+        loss.backward()
+
+        v_mean = y1.mean(dim=0, keepdim=True)
+        v_std = y1.std(dim=0, keepdim=True).clamp(min=1e-4)
+        greedy = flow.sample_lattices(z, lengths, v_mean, v_std, taus=[0.0], n_steps=4, batch_size=2)
+        self.assertEqual(greedy.shape, (2, 1, 6))
+        self.assertTrue((greedy[..., :3] > 0).all())
+
+        # FP64 SWA averaging check
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp:
+            m1, m2 = tiny(), tiny()
+            p1, p2, pout = Path(tmp) / "c1.pt", Path(tmp) / "c2.pt", Path(tmp) / "swa.pt"
+            torch.save({"raw": m1.state_dict()}, p1)
+            torch.save({"state_dict": m2.state_dict()}, p2)
+            avg = average_checkpoints([p1, p2], pout)
+            self.assertTrue(pout.exists())
+            key = next(k for k, v in avg.items() if v.is_floating_point())
+            expected = ((m1.state_dict()[key].double() + m2.state_dict()[key].double()) / 2.0).to(avg[key].dtype)
+            torch.testing.assert_close(avg[key], expected)
 
     def test_no_film(self):
         cfg = load_config(CONFIG / "ablation/mp20_no_film_lattice.yaml")

@@ -4,9 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "stagecrystal"
-version = "0.1.0"
-description = "Two-stage crystal structure prediction from composition"
+version = "0.3.0"
+description = "StageCrystal: A staged generative framework for crystal structure prediction and inverse design"
 readme = "README.md"
+license = {file = "LICENSE"}
 requires-python = ">=3.10"
 dependencies = ["torch>=2.4", "numpy", "PyYAML>=6", "ase", "pymatgen", "spglib>=2.5", "networkx", "sympy"]
 

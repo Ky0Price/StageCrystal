@@ -1,0 +1,14 @@
+extends: mp20_flow_lattice.yaml
+lattice:
+  dropout: 0.20
+  d_flow: 256
+  flow_dropout: 0.15
+  emb_dropout: 0.10
+  pool_mode: global_mean
+training:
+  output_dir: checkpoints/lat_flow_compact
+  epochs: 80
+  weight_decay: 0.06
+  target_noise: 0.025
+  eval_epochs: [1, 10, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80]
+  save_epochs: [30, 60, 80]

@@ -1,0 +1,41 @@
+extends:
+  - base.yaml
+  - {path: mp20_flow_lattice.yaml, only: [lattice]}
+  - {path: mp20_65m_coord.yaml, only: [coord]}
+runtime:
+  precision: fp32
+generation:
+  lattice_checkpoint: checkpoints/lat_flow/best_flow.pt
+  coord_checkpoint: checkpoints/M2_B3_anchor50/coord_swa_100_140_170.pt
+  output_dir: outputs/mp20_flow
+  split: test
+  batch_size: 128
+  use_cuda_graph: auto
+  graph_warmup: 3
+  seeds: {test: 52000000, val: 92000000}
+  attempt_stride: 1000
+  protocol: size_ladder
+  mode: free
+  protocols:
+    greedy: {K: 1, temperature: 0.1, top_k: 1, tau: 0.0, ode_steps: 32, cfg_w: 1.0}
+    size_ladder:
+      K: 20
+      ode_steps: 32
+      cfg_w: 1.0
+      use_sobol: false
+      size_schedules:
+        - max_atoms: 10
+          schedule:
+            - {count: 1, temperature: 0.8, top_k: 5, tau: 0.50}
+            - {count: 3, temperature: 1.5, top_k: 10, tau: 0.90}
+            - {count: 6, temperature: 1.5, top_k: 10, tau: 1.20}
+            - {count: 6, temperature: 1.5, top_k: 10, tau: 1.50}
+            - {count: 4, temperature: 1.5, top_k: 10, tau: 1.80}
+        - max_atoms: 20
+          schedule:
+            - {count: 2, temperature: 0.8, top_k: 5, tau: 0.50}
+            - {count: 5, temperature: 1.5, top_k: 10, tau: 0.80}
+            - {count: 7, temperature: 1.5, top_k: 10, tau: 1.00}
+            - {count: 4, temperature: 1.5, top_k: 10, tau: 1.20}
+            - {count: 2, temperature: 1.5, top_k: 10, tau: 1.40}
+  use_lock: false

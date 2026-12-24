@@ -46,4 +46,7 @@ def batch_loss(model, batch, opts):
 
 
 def train_lattice(cfg):
+    if cfg["lattice"].get("type", "regression") == "flow":
+        from .train_lattice_flow import train_lattice_flow
+        return train_lattice_flow(cfg)
     return train(cfg, build_lattice, epoch_batches, batch_loss, validate, "val_l1")

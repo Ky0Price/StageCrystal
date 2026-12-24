@@ -13,6 +13,7 @@ from stagecrystal.data.prep import prep
 from stagecrystal.evaluation.matcher import evaluate
 from stagecrystal.inference.generate import generate, sweep
 from stagecrystal.inference.inverse import generate_inverse
+from stagecrystal.training.swa import average_checkpoints
 from stagecrystal.training.train_composition import train_composition
 from stagecrystal.training.train_coord import train_coord
 from stagecrystal.training.train_lattice import train_lattice
@@ -92,6 +93,133 @@ class SmokeTest(TestCase):
             (root / "outputs/selection.json").write_text("{}", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "SHA256"):
                 generate(cfg)
+
+    def test_flow_swa_hybrid_cpu_pipeline(self):
+        old = torch.get_num_threads()
+        self.addCleanup(torch.set_num_threads, old)
+        torch.set_num_threads(1)
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            crystals = [
+                Structure(Lattice.cubic(4.0), ["Li"], [[0, 0, 0]]),
+                Structure(Lattice.cubic(5.0), ["Na", "Cl"], [[0, 0, 0], [0.5] * 3]),
+            ]
+            for split in ("train", "val", "test"):
+                with (root / f"{split}.csv").open("w", encoding="utf-8", newline="") as f:
+                    writer = csv.writer(f)
+                    writer.writerow(["material_id", "cif"])
+                    for i, structure in enumerate(crystals):
+                        writer.writerow([i, structure.to(fmt="cif")])
+
+            base_cfg = load_config(CONFIG / "mp20_65m_eval.yaml")
+            base_cfg["runtime"].update(device="cpu", num_workers=1)
+            base_cfg["data"].update(dir=tmp, raw_dir=tmp, max_atoms=2, bucket_edges=[1, 2], diag_size=2)
+            base_cfg["lattice"].update(max_atoms=2, d_cond=2, d_model=16, num_heads=2, num_layers=1,
+                                       dim_feedforward=32, film_hidden=8)
+            base_cfg["coord"].update(max_length=7, d_model=16, n_head=2, d_head=8, d_ff=32, n_layer=1)
+            prep(base_cfg)
+
+            # Train tiny L1 lattice + 2-epoch coordinate model for SWA
+            base_cfg["training"] = load_config(CONFIG / "mp20_65m_lattice.yaml")["training"]
+            base_cfg["training"].update(epochs=1, batch_size=2, val_batch_size=2, save_epochs=[1],
+                                        output_dir=(root / "lat_l1").as_posix())
+            train_lattice(base_cfg)
+
+            base_cfg["training"] = load_config(CONFIG / "mp20_65m_coord.yaml")["training"]
+            base_cfg["training"].update(epochs=2, batch_size=2, val_batch_size=2, save_epochs=[1, 2],
+                                        output_dir=(root / "coord").as_posix())
+            train_coord(base_cfg)
+            swa_ckpt = root / "coord" / "coord_swa.pt"
+            average_checkpoints([root / "coord/ep1.pt", root / "coord/ep2.pt"], swa_ckpt)
+
+            # Train tiny SPD(3) flow-matching lattice model
+            flow_cfg = load_config(CONFIG / "mp20_flow_lattice.yaml")
+            flow_cfg["runtime"].update(device="cpu", num_workers=1, precision="fp32")
+            flow_cfg["data"].update(dir=tmp, raw_dir=tmp, max_atoms=2, bucket_edges=[1, 2], diag_size=2)
+            flow_cfg["lattice"].update(max_atoms=2, d_cond=2, d_model=16, num_heads=2, num_layers=1,
+                                       dim_feedforward=32, film_hidden=8, n_flow_blocks=1, d_flow=16)
+            flow_cfg["training"].update(epochs=1, batch_size=2, val_batch_size=2, n_draws=2,
+                                        eval_epochs=[1], min_select_epoch=1, save_epochs=[1],
+                                        val_k=2, val_ode_steps=4, output_dir=(root / "lat_flow").as_posix())
+            train_lattice(flow_cfg)
+            self.assertTrue((root / "lat_flow/best_flow.pt").exists())
+
+            # Evaluate StageCrystal-Flow (greedy + size_ladder)
+            eval_cfg = load_config(CONFIG / "mp20_flow_eval.yaml")
+            eval_cfg["runtime"].update(device="cpu", num_workers=1, precision="fp32")
+            eval_cfg["data"] = base_cfg["data"]
+            eval_cfg["lattice"] = flow_cfg["lattice"]
+            eval_cfg["coord"] = base_cfg["coord"]
+            eval_cfg["generation"].update(
+                batch_size=2,
+                output_dir=(root / "out_flow").as_posix(),
+                lattice_checkpoint=(root / "lat_flow/best_flow.pt").as_posix(),
+                coord_checkpoint=swa_ckpt.as_posix(),
+                protocol="greedy",
+            )
+            eval_cfg["generation"]["protocols"]["greedy"]["ode_steps"] = 4
+            out_greedy = generate(eval_cfg)
+            with np.load(out_greedy / "candidates.npz") as data:
+                self.assertEqual(data["prop"].shape, (1, 2, 6))
+                self.assertTrue(np.isfinite(data["prop"]).all())
+            self.assertEqual(evaluate(eval_cfg)["candidate_count"], 2)
+
+            eval_cfg["generation"]["protocol"] = "size_ladder"
+            eval_cfg["generation"]["protocols"]["size_ladder"] = {
+                "K": 2,
+                "ode_steps": 4,
+                "cfg_w": 1.0,
+                "size_schedules": [
+                    {"max_atoms": 1, "schedule": [{"count": 1, "temperature": 0.8, "top_k": 5, "tau": 0.5},
+                                                  {"count": 1, "temperature": 1.5, "top_k": 10, "tau": 1.2}]},
+                    {"max_atoms": 2, "schedule": [{"count": 1, "temperature": 0.8, "top_k": 5, "tau": 0.5},
+                                                  {"count": 1, "temperature": 1.5, "top_k": 10, "tau": 1.0}]},
+                ],
+            }
+            out_flow = generate(eval_cfg)
+            with np.load(out_flow / "candidates.npz") as data:
+                self.assertEqual(data["prop"].shape, (2, 2, 6))
+                self.assertTrue(np.isfinite(data["prop"]).all())
+            self.assertEqual(evaluate(eval_cfg)["candidate_count"], 4)
+
+            # Evaluate StageCrystal-Hybrid (flow + L1-FiLM portfolio)
+            hyb_cfg = load_config(CONFIG / "mp20_hybrid_eval.yaml")
+            hyb_cfg["runtime"].update(device="cpu", num_workers=1, precision="fp32")
+            hyb_cfg["data"] = base_cfg["data"]
+            hyb_cfg["lattice"] = flow_cfg["lattice"]
+            hyb_cfg["hybrid_l1_lattice"] = base_cfg["lattice"]
+            hyb_cfg["coord"] = base_cfg["coord"]
+            hyb_cfg["generation"].update(
+                batch_size=2,
+                output_dir=(root / "out_hybrid").as_posix(),
+                lattice_checkpoint=(root / "lat_flow/best_flow.pt").as_posix(),
+                hybrid_l1_checkpoint=(root / "lat_l1/best_val_l1.pt").as_posix(),
+                coord_checkpoint=swa_ckpt.as_posix(),
+                protocol="hybrid_10_10",
+            )
+            hyb_cfg["generation"]["protocols"]["size_multiscale"] = {
+                "K": 2,
+                "schedule": [
+                    {"count": 1, "temperature": 0.8, "top_k": 5, "sigma": 0.05},
+                    {"count": 1, "temperature": 1.5, "top_k": 10, "sigma": 0.55},
+                ],
+            }
+            hyb_cfg["generation"]["protocols"]["hybrid_10_10"] = {
+                "K": 2,
+                "hybrid": True,
+                "hybrid_l1_protocol": "size_multiscale",
+                "ode_steps": 4,
+                "cfg_w": 1.0,
+                "schedule": [
+                    {"count": 1, "temperature": 0.8, "top_k": 5, "tau": 0.5},
+                    {"count": 1, "temperature": 1.5, "top_k": 10, "tau": 1.0},
+                ],
+            }
+            out_hyb = generate(hyb_cfg)
+            with np.load(out_hyb / "candidates.npz") as data:
+                self.assertEqual(data["prop"].shape, (2, 2, 6))
+                self.assertTrue(np.isfinite(data["prop"]).all())
+            self.assertEqual(evaluate(hyb_cfg)["candidate_count"], 4)
 
     def test_bandgap_inverse_cpu_pipeline(self):
         old = torch.get_num_threads()

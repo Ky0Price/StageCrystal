@@ -1,0 +1,58 @@
+extends: mp20_flow_eval.yaml
+hybrid_l1_lattice:
+  type: regression
+  num_elements: 118
+  max_atoms: 80
+  d_cond: 80
+  film_hidden: 512
+  d_model: 384
+  num_heads: 12
+  dim_feedforward: 1536
+  dropout: 0.1
+  num_layers: 10
+  init_std: 0.02
+  use_film: true
+generation:
+  hybrid_l1_checkpoint: checkpoints/lat_new_opt/best_val_l1.pt
+  output_dir: outputs/mp20_hybrid
+  protocol: hybrid_10_10
+  protocols:
+    size_multiscale:
+      K: 20
+      size_schedules:
+        - max_atoms: 10
+          schedule:
+            - {count: 1, temperature: 0.8, top_k: 5, sigma: 0.05}
+            - {count: 3, temperature: 1.5, top_k: 10, sigma: 0.35}
+            - {count: 6, temperature: 1.5, top_k: 10, sigma: 0.55}
+            - {count: 6, temperature: 1.5, top_k: 10, sigma: 0.80}
+            - {count: 4, temperature: 1.5, top_k: 10, sigma: 1.00}
+        - max_atoms: 20
+          schedule:
+            - {count: 2, temperature: 0.8, top_k: 5, sigma: 0.05}
+            - {count: 6, temperature: 1.5, top_k: 10, sigma: 0.35}
+            - {count: 8, temperature: 1.5, top_k: 10, sigma: 0.55}
+            - {count: 4, temperature: 1.5, top_k: 10, sigma: 0.80}
+    hybrid_10_10:
+      K: 20
+      hybrid: true
+      hybrid_l1_protocol: size_multiscale
+      ode_steps: 32
+      cfg_w: 1.0
+      use_sobol: false
+      size_schedules:
+        - max_atoms: 10
+          schedule:
+            - {count: 1, temperature: 0.8, top_k: 5, tau: 0.50}
+            - {count: 1, temperature: 0.8, top_k: 5, tau: 0.90}
+            - {count: 2, temperature: 1.5, top_k: 10, tau: 0.90}
+            - {count: 6, temperature: 1.5, top_k: 10, tau: 1.20}
+            - {count: 6, temperature: 1.5, top_k: 10, tau: 1.50}
+            - {count: 4, temperature: 1.5, top_k: 10, tau: 1.80}
+        - max_atoms: 20
+          schedule:
+            - {count: 2, temperature: 0.8, top_k: 5, tau: 0.50}
+            - {count: 5, temperature: 1.5, top_k: 10, tau: 0.80}
+            - {count: 7, temperature: 1.5, top_k: 10, tau: 1.00}
+            - {count: 4, temperature: 1.5, top_k: 10, tau: 1.20}
+            - {count: 2, temperature: 1.5, top_k: 10, tau: 1.40}
